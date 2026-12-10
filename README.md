@@ -1,3 +1,40 @@
+# ResearchIQ
+
+ResearchIQ is a research assistant for asking questions about academic papers, comparing findings across papers, and inspecting the figures behind cited answers.
+
+## Team setup
+
+Install Git and Python 3.12 before starting. Use the same Python version across the team.
+
+### 1. Clone the repository
+
+```sh
+git clone https://github.com/MihirPatel20/ResearchIQ.git
+cd ResearchIQ
+```
+
+### 2. Create a virtual environment and install dependencies
+
+Run the commands for your operating system from the repository root. Each command uses the Python interpreter inside `.venv`, so activation is optional.
+
+**Windows (PowerShell)**
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip check
+```
+
+**macOS or Linux**
+
+```sh
+python3.12 -m venv .venv
+./.venv/bin/python -m pip install -r requirements.txt
+./.venv/bin/python -m pip check
+```
+
+## Repository structure
+
 ```text
 researchiq/
 ├── .env.example                 # Template for GEMINI_API_KEY (never commit real .env)

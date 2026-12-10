@@ -1,0 +1,14 @@
+# Document ingestion
+PyMuPDF==1.24.14
+pymupdf4llm==0.0.17
+python-docx==1.1.2
+Pillow==11.0.0
+
+# Hybrid retrieval
+chromadb==0.5.23
+rank-bm25==0.2.2
+
+# Gemini client, shared schemas, and configuration
+google-genai==3.9.0
+pydantic==2.12.5
+python-dotenv==1.0.1
