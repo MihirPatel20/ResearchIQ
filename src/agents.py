@@ -22,7 +22,6 @@ from typing import List, Optional
 from dotenv import load_dotenv
 
 from src import prompts
-from src.mock import get_mock_retriever
 from src.schema import AgentPlan, AgentState, Citation, DocumentChunk, ResearchIQResponse, Route
 
 
@@ -55,7 +54,9 @@ def _guard_and_route(
         return state
 
     if _mock_enabled():
-        retriever = get_mock_retriever()
+        from src.retriever import get_mock_index
+
+        retriever = get_mock_index()
         valid_ids = {p.paper_id for p in retriever.search("", top_k=retriever.count())}
         plan = AgentPlan(route="factual")
     else:
@@ -95,7 +96,9 @@ async def _retrieve_and_merge(state: AgentState) -> AgentState:
     ``chunk_id``, and caps ``state.sources`` at 12 items (``S1 = sources[0]``).
     """
     if _mock_enabled():
-        r = get_mock_retriever()
+        from src.retriever import get_mock_index
+
+        r = get_mock_index()
     else:
         from src.retriever import get_retriever
 

@@ -2,13 +2,14 @@
 
 import json
 import re
+from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 from threading import Lock
 
 from rank_bm25 import BM25Okapi
 
-from src import config, llm
+from src import config
 from src.schema import SCHEMA_VERSION, DocumentChunk
 
 
@@ -25,11 +26,12 @@ def rrf(vector_ids: list[str], bm25_ids: list[str], k: int = 60) -> list[str]:
 
 
 class HybridRetriever:
-    def __init__(self, path: Path | None = None):
+    def __init__(self, path: Path | None = None, *, mock: bool | None = None):
         self._lock = Lock()
         self._collection = None
         self._chunks: dict[str, DocumentChunk] = {}
-        if config.MOCK:
+        use_mock = config.MOCK if mock is None else mock
+        if use_mock:
             fixture = config.ROOT / "tests/fixtures/sample_chunks.json"
             if fixture.exists():
                 for item in json.loads(fixture.read_text(encoding="utf-8")):
@@ -81,11 +83,24 @@ class HybridRetriever:
         self._bm25 = BM25Okapi(corpus) if corpus else None
 
     def add_chunks(self, chunks: list[DocumentChunk]) -> None:
+        self._write_chunks(chunks)
+
+    def replace_paper(self, paper_id: str, chunks: list[DocumentChunk]) -> None:
+        if not chunks or any(chunk.paper_id != paper_id for chunk in chunks):
+            raise ValueError(f"Replacement requires chunks belonging to {paper_id}")
+        self._write_chunks(chunks, replace_paper_id=paper_id)
+
+    def _write_chunks(self, chunks: list[DocumentChunk],
+                      replace_paper_id: str | None = None) -> None:
         if not chunks:
             return
         by_id = {chunk.chunk_id: chunk for chunk in chunks}
         texts = [chunk.text for chunk in by_id.values()]
-        embeddings = llm.embed(texts, "document") if self._collection is not None else None
+        embeddings = None
+        if self._collection is not None:
+            from src import llm
+
+            embeddings = llm.embed(texts, "document")
         with self._lock:
             if self._collection is not None:
                 self._collection.upsert(
@@ -98,16 +113,34 @@ class HybridRetriever:
                     embeddings=embeddings,
                 )
             self._chunks.update(by_id)
-            self._rebuild_keywords()
+            try:
+                if replace_paper_id is not None:
+                    # Upsert first so a failed embedding does not remove the previous index.
+                    stale_ids = [
+                        cid for cid, chunk in self._chunks.items()
+                        if chunk.paper_id == replace_paper_id and cid not in by_id
+                    ]
+                    self._delete_ids(stale_ids)
+            finally:
+                self._rebuild_keywords()
+
+    def _delete_ids(self, ids: list[str]) -> None:
+        if ids and self._collection is not None:
+            self._collection.delete(ids=ids)
+        for cid in ids:
+            del self._chunks[cid]
 
     def delete_paper(self, paper_id: str) -> None:
         with self._lock:
             ids = [cid for cid, chunk in self._chunks.items() if chunk.paper_id == paper_id]
-            if ids and self._collection is not None:
-                self._collection.delete(ids=ids)
-            for cid in ids:
-                del self._chunks[cid]
+            self._delete_ids(ids)
             self._rebuild_keywords()
+
+    def index_counts(self) -> tuple[dict[str, int], int]:
+        with self._lock:
+            counts = Counter(chunk.paper_id for chunk in self._chunks.values())
+            figures = sum(bool(chunk.image_path) for chunk in self._chunks.values())
+            return dict(counts), figures
 
     def count(self) -> int:
         with self._lock:
@@ -123,6 +156,8 @@ class HybridRetriever:
         }
         embedding = None
         if self._collection is not None:
+            from src import llm
+
             with self._lock:
                 if not self._chunks:
                     return []
@@ -161,4 +196,9 @@ class HybridRetriever:
 
 @lru_cache(maxsize=1)
 def get_retriever() -> HybridRetriever:
-    return HybridRetriever()
+    return get_mock_index() if config.MOCK else HybridRetriever(mock=False)
+
+
+@lru_cache(maxsize=1)
+def get_mock_index() -> HybridRetriever:
+    return HybridRetriever(mock=True)
