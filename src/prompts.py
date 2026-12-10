@@ -56,7 +56,8 @@ GROUNDING AND CITATION RULES:
 2. End every factual claim with the ID of the excerpt it comes from, e.g. [S3].
    Several sources: [S1][S4]. A figure is cited by its excerpt's ID.
 3. Never invent IDs. Never write paper titles or page numbers yourself.
-4. If the excerpts do not contain enough information, reply ONLY with:
+4. Answer supported parts of a multi-part question and identify any specific gaps.
+   If the excerpts support none of the requested answer, reply ONLY with:
    "Insufficient evidence in the provided papers to answer this question."
 5. Never guess metrics or draw cross-paper conclusions the excerpts do not support."""
 
