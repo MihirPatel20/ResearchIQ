@@ -1,0 +1,14 @@
+.env
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+chroma_db/*
+!chroma_db/.gitkeep
+data/images/*
+!data/images/.gitkeep
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

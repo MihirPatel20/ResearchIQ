@@ -1,1 +1,32 @@
-# ResearchIQ
+```text
+researchiq/
+├── .env.example                 # Template for GEMINI_API_KEY (never commit real .env)
+├── .gitignore                   # Ignore .env, __pycache__, chroma_db/, data/images/
+├── requirements.txt             # All pip dependencies pinned for quick team setup
+├── README.md                    # Subham: Setup guide, architecture image & eval metrics
+│
+├── data/                        # Managed by Subham & Mihir
+│   ├── raw_pdfs/                # Subham: 8–10 downloaded topic PDFs
+│   ├── images/                  # Mihir: Auto-generated 150 DPI figure PNGs
+│   └── catalogue.json           # Subham: Paper titles, authors, years, URLs, licenses
+│
+├── chroma_db/                   # Mihir: Local persistent ChromaDB vector store
+│
+├── src/                         # Core application modules
+│   ├── __init__.py
+│   ├── schema.py                # Shared Pydantic/Dict models (Chunk, AgentState, Response)
+│   ├── ingest.py                # Mihir: PDF/DOCX extraction, 150 DPI PNGs & VLM captions
+│   ├── retriever.py             # Mihir: ChromaDB + BM25 hybrid search & paper filtering
+│   ├── agents.py                # Ganesh & Joel: Router, parallel workers, Vision LLM & guardrails
+│   └── prompts.py               # Ganesh & Joel: System prompts & <untrusted_paper_content> tags
+│
+├── app.py                       # Likhit: 3-tab Streamlit UI & side-by-side figure viewer
+│
+├── assets/                      # Architecture diagrams & screenshots for README/demo
+│   └── architecture.png
+│
+└── eval/                        # Managed by Subham
+    ├── eval_set.json            # 16 gold test cases (facts, compare, visual, abstention, injection)
+    ├── run_eval.py              # Automated Recall@5, MRR, Citation & Groundedness scorer
+    └── results.json             # Generated benchmark logs & failure analysis
+```
