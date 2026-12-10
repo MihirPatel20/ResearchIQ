@@ -77,18 +77,9 @@ CSS = """
 .pmeta {color:#9aa5d3; font-size:0.82rem;}
 .psum {color:#b4bde0; font-size:0.85rem; margin-top:8px;}
 .lic {display:inline-block; background:#16342e; color:#6ee7b7; border-radius:6px; padding:1px 8px; font-size:0.72rem; margin-top:8px;}
-.badge {display:inline-block; border-radius:999px; padding:3px 12px; font-size:0.78rem; font-weight:700; margin-right:6px;}
-.r-blue {background:#16305a; color:#8fc2ff;} .r-violet {background:#2f2160; color:#c4b2ff;}
-.r-teal {background:#0f3a40; color:#7ae9e0;} .r-red {background:#4a1a24; color:#ff9aa8;}
-.meta {background:#1a2142; color:#aeb8e6; border:1px solid #2a3363;}
 .cite {display:inline-block; background:#1d2a5c; border:1px solid #3a4a94; color:#cdd6ff; border-radius:8px; padding:3px 10px;
   font-size:0.8rem; margin:3px 6px 3px 0;}
 .cite.fig {background:#143a3f; border-color:#2a7a82; color:#a8f0ea;}
-.tl {border-left:2px solid #3a4a94; margin:6px 0 4px 8px; padding-left:16px;}
-.tl div {margin:8px 0; color:#c3cbee; font-size:0.9rem; position:relative;}
-.tl div:before {content:""; position:absolute; left:-23px; top:5px; width:10px; height:10px; border-radius:50%; background:#8b6cff;}
-.empty {text-align:center; color:#9aa5d3; padding:18px 0 6px;}
-.vp-title {font-weight:700; color:#7ae9e0; margin-bottom:6px;}
 div[data-testid="stChatMessage"] {background:#141a33; border:1px solid #232b4d; border-radius:16px;}
 .stButton > button {border-radius:12px; border:1px solid #3a4a94;}
 .stButton > button:hover {border-color:#8b6cff; color:#c9bfff;}
@@ -132,77 +123,80 @@ def ask(query: str, ids=None, route=None) -> dict | None:
         return None
 
 
-def meta_row(resp: ResearchIQResponse) -> str:
-    label, cls = ROUTE_STYLE.get(resp.route_used, (resp.route_used, "r-blue"))
-    n_fig = sum(1 for s in resp.sources if s.modality == "image")
-    bits = [f'<span class="badge {cls}">{esc(label)}</span>',
-            f'<span class="badge meta">{resp.latency_ms / 1000:.1f}s</span>',
-            f'<span class="badge meta">{len(resp.sources)} sources</span>']
-    if n_fig:
-        bits.append(f'<span class="badge meta">{n_fig} figure{"s" if n_fig != 1 else ""}</span>')
-    return "".join(bits)
-
-
 def citation_pills(resp: ResearchIQResponse) -> str:
     return "".join(f'<span class="cite{" fig" if c.image_path else ""}">{esc(c.render())}</span>' for c in resp.citations)
 
 
-def timeline(resp: ResearchIQResponse) -> str:
-    """Built only from real response fields, never invented steps."""
-    if resp.route_used == "blocked":
-        return '<div class="tl"><div>Question checked: instruction-like text found</div><div>Stopped before any search</div></div>'
-    targets = ", ".join(resp.plan.target_papers) if resp.plan and resp.plan.target_papers else "all papers"
-    n_fig = sum(1 for s in resp.sources if s.modality == "image")
-    steps = ["Question checked: no injection pattern",
-             f"Routed as {resp.route_used}; searched {targets}",
-             f"Retrieved {len(resp.sources)} excerpts" + (f", {n_fig} of them figures" if n_fig else ""),
-             f"Answer cites {len(resp.citations)} sources"]
-    if resp.dropped_citations:
-        steps.append(f"Removed {len(resp.dropped_citations)} unverifiable citation(s)")
-    return '<div class="tl">' + "".join(f"<div>{esc(s)}</div>" for s in steps) + "</div>"
+def excerpts_expander(resp: ResearchIQResponse):
+    if resp.sources:
+        with st.expander("View raw retrieved excerpts"):
+            for i, s in enumerate(resp.sources, start=1):
+                st.markdown(f"**S{i}** · {s.paper_title} · page {s.page}" + (f" · {s.section}" if s.section else ""))
+                st.text(s.text)
 
 
-def render_response(data: dict, key: str, debug: bool):
-    resp = ResearchIQResponse.model_validate(data)
-    left, right = st.columns([3, 2], gap="large")
-    with left:
-        with st.container(border=True):
-            st.markdown(meta_row(resp), unsafe_allow_html=True)
-            if resp.route_used == "blocked":
-                st.error(resp.answer)
-            else:
-                st.markdown(resp.answer)
-            if resp.citations:
-                st.markdown(citation_pills(resp), unsafe_allow_html=True)
-        if resp.sources:
-            with st.expander("View raw retrieved excerpts"):
-                for i, s in enumerate(resp.sources, start=1):
-                    st.markdown(f"**S{i}** · {s.paper_title} · page {s.page}" + (f" · {s.section}" if s.section else ""))
-                    st.text(s.text)
-        with st.expander("How this answer was made"):
-            st.markdown(timeline(resp), unsafe_allow_html=True)
-        if resp.dropped_citations:
-            st.caption("Some citations could not be verified and were removed.")
-    with right:
-        if resp.route_used != "blocked":
-            st.markdown('<div class="vp-title">Visual proof</div>', unsafe_allow_html=True)
-            shown = False
-            for c in (c for c in resp.citations if c.image_path):
-                path = config.to_abs(c.image_path)
-                if path.exists():
-                    with st.container(border=True):
-                        st.image(str(path), caption=c.render(), use_container_width=True)
-                    shown = True
-                else:
-                    st.warning(f"Figure for {c.render()} is cited but its image file is missing.")
-            if not shown and not any(c.image_path for c in resp.citations):
-                st.info("Text/table-backed response (no figure cited).")
+def debug_expander(resp: ResearchIQResponse, debug: bool):
     if debug:
         with st.expander("Debug: agent state", expanded=False):
             st.json({"route_used": resp.route_used, "latency_ms": round(resp.latency_ms, 1),
                      "plan": resp.plan.model_dump() if resp.plan else None,
                      "dropped_citations": resp.dropped_citations,
                      "sources": [f"S{i} {s.chunk_id}" for i, s in enumerate(resp.sources, start=1)]})
+
+
+def render_comparison(result: dict, debug: bool):
+    """Comparison Matrix output: only what the SRS asks for (table, citations, cited figures, excerpts)."""
+    resp = ResearchIQResponse.model_validate(result["data"])
+    st.caption(f"Papers: {', '.join(result['ids'])}  |  Criteria: {result['criteria']}")
+    if resp.route_used == "blocked":
+        st.error(resp.answer)
+        return
+    st.markdown(resp.answer)
+    if resp.citations:
+        st.markdown(citation_pills(resp), unsafe_allow_html=True)
+    figs = [c for c in resp.citations if c.image_path]
+    if figs:
+        cols = st.columns(min(len(figs), 3))
+        for i, c in enumerate(figs):
+            path = config.to_abs(c.image_path)
+            with cols[i % len(cols)]:
+                if path.exists():
+                    st.image(str(path), caption=c.render(), use_container_width=True)
+                else:
+                    st.warning(f"Figure for {c.render()} is cited but its image file is missing.")
+    excerpts_expander(resp)
+    if resp.dropped_citations:
+        st.caption("Some citations could not be verified and were removed.")
+    debug_expander(resp, debug)
+
+
+def render_response(data: dict, debug: bool):
+    """Cited Q&A output (SRS 6.4): answer, one badge per citation, raw excerpts, cited figures on the right."""
+    resp = ResearchIQResponse.model_validate(data)
+    blocked = resp.route_used == "blocked"
+    left, right = st.columns([3, 2], gap="large")
+    with left:
+        if blocked:
+            st.error(resp.answer)
+        else:
+            st.markdown(resp.answer)
+        if resp.citations:
+            st.markdown(citation_pills(resp), unsafe_allow_html=True)
+        excerpts_expander(resp)
+        if resp.dropped_citations:
+            st.caption("Some citations could not be verified and were removed.")
+    with right:
+        if not blocked:
+            cited = [c for c in resp.citations if c.image_path]
+            for c in cited:
+                path = config.to_abs(c.image_path)
+                if path.exists():
+                    st.image(str(path), caption=c.render(), use_container_width=True)
+                else:
+                    st.warning(f"Figure for {c.render()} is cited but its image file is missing.")
+            if not cited:
+                st.info("Text/table-backed response (no figure cited).")
+    debug_expander(resp, debug)
 
 
 # ---- sidebar ----
@@ -228,10 +222,6 @@ with st.sidebar:
         st.stop()
     st.metric("Indexed chunks", indexed_chunks)
     debug = st.toggle("Debug: show agent state", value=False)
-    if st.session_state.get("messages"):
-        if st.button("Clear conversation", use_container_width=True):
-            st.session_state["messages"] = []
-            st.rerun()
     if config.MOCK:
         st.caption("Mock mode uses in-memory retrieval and simulated Gemini responses.")
 
@@ -291,23 +281,15 @@ with tab_lib:
 # ---- tab 2: cited Q&A ----
 with tab_qa:
     st.session_state.setdefault("messages", [])
-    if not st.session_state["messages"]:
-        st.markdown('<div class="empty"><b>Ask anything about the papers</b><br>'
-                    'or start with one of these:</div>', unsafe_allow_html=True)
-        cols = st.columns(2)
-        for i, ex in enumerate(EXAMPLES):
-            if cols[i % 2].button(ex, key=f"ex{i}", use_container_width=True):
-                st.session_state["pending"] = ex
-                st.rerun()
-    for i, m in enumerate(st.session_state["messages"]):
+    for m in st.session_state["messages"]:
         with st.chat_message(m["role"]):
             if m["role"] == "user":
                 st.markdown(m["content"])
             else:
-                render_response(m["content"], f"qa{i}", debug)
+                render_response(m["content"], debug)
     if st.session_state.pop("ask_failed", False):
         st.error(GENERIC_ERROR)
-    query = st.chat_input("Ask about the papers") or st.session_state.pop("pending", None)
+    query = st.chat_input("Ask about the papers")
     if query and query.strip():
         st.session_state["messages"].append({"role": "user", "content": query.strip()})
         data = ask(query.strip())
@@ -315,14 +297,14 @@ with tab_qa:
             st.session_state["messages"].append({"role": "assistant", "content": data})
         else:
             st.session_state["ask_failed"] = True
-        st.rerun()  # redraw from history so the example buttons disappear
+        st.rerun()  # redraw from history so the new messages appear in order
 
 # ---- tab 3: comparison matrix ----
 with tab_cmp:
     ids = st.multiselect("Choose 2 to 4 papers", options=[p["paper_id"] for p in papers()],
                          format_func=paper_label, max_selections=4)
     criteria = st.text_input("Criteria", value=DEFAULT_CRITERIA)
-    if st.button("Compare", type="primary"):
+    if st.button("Compare"):
         if len(ids) < 2:
             st.warning("Pick at least two papers.")
         elif not criteria.strip():
@@ -330,6 +312,8 @@ with tab_cmp:
         else:
             data = ask(f"Compare the selected papers across: {criteria.strip()}.", ids=ids, route="compare")
             if data is not None:
-                st.session_state["cmp_result"] = data
-    if st.session_state.get("cmp_result"):
-        render_response(st.session_state["cmp_result"], "cmp", debug)
+                st.session_state["cmp_result"] = {"data": data, "ids": list(ids), "criteria": criteria.strip()}
+    result = st.session_state.get("cmp_result")
+    # Older sessions stored the response without comparison details.
+    if result and "data" in result:
+        render_comparison(result, debug)
