@@ -22,12 +22,12 @@ from typing import List, Optional
 from dotenv import load_dotenv
 
 from src import prompts
-from src.mock import get_mock_retriever
 from src.schema import AgentPlan, AgentState, Citation, DocumentChunk, ResearchIQResponse, Route
 
 
 ROOT = Path(__file__).resolve().parents[1]
 CITE_RE = re.compile(r"\[(S[0-9]+)\]", re.IGNORECASE)
+PAPER_PURPOSE_RE = re.compile(r"\b(?:problems?|motivation|objectives?|research gaps?|aims?|purpose)\b", re.IGNORECASE)
 
 
 def _mock_enabled() -> bool:
@@ -55,7 +55,9 @@ def _guard_and_route(
         return state
 
     if _mock_enabled():
-        retriever = get_mock_retriever()
+        from src.retriever import get_mock_index
+
+        retriever = get_mock_index()
         valid_ids = {p.paper_id for p in retriever.search("", top_k=retriever.count())}
         plan = AgentPlan(route="factual")
     else:
@@ -78,6 +80,8 @@ def _guard_and_route(
         plan.target_papers = [pid for pid in paper_ids if pid in valid_ids]
     if route is not None:
         plan.route = route
+    if plan.route == "compare" and paper_ids is None and not plan.target_papers:
+        plan.target_papers = sorted(valid_ids)
     if plan.route == "visual":
         plan.use_vision = True
 
@@ -95,7 +99,9 @@ async def _retrieve_and_merge(state: AgentState) -> AgentState:
     ``chunk_id``, and caps ``state.sources`` at 12 items (``S1 = sources[0]``).
     """
     if _mock_enabled():
-        r = get_mock_retriever()
+        from src.retriever import get_mock_index
+
+        r = get_mock_index()
     else:
         from src.retriever import get_retriever
 
@@ -128,6 +134,15 @@ async def _retrieve_and_merge(state: AgentState) -> AgentState:
         state.retrieved_chunks["_global"] = await asyncio.to_thread(
             r.search, state.query, top_k=6
         )
+
+    if plan.route == "compare" and PAPER_PURPOSE_RE.search(state.query):
+        # Method and results chunks may rank highly even when the question asks why the work exists.
+        for pid in targets:
+            opening = r.opening_text(pid)
+            if opening is not None:
+                ranked = state.retrieved_chunks[pid]
+                remaining = [chunk for chunk in ranked if chunk.chunk_id != opening.chunk_id]
+                state.retrieved_chunks[pid] = [opening, *remaining][:max(4, len(ranked))]
 
     if plan.use_vision:
         # Fetch figure chunks explicitly so charts are included even if body text ranks higher.
@@ -208,7 +223,11 @@ def _synthesize(state: AgentState) -> AgentState:
     question = f"<question>{escape(state.query)}</question>"
     instructions = ""
     if state.plan and state.plan.route == "compare":
-        instructions = "\nPresent the comparison as a Markdown table, one row per criterion."
+        instructions = (
+            "\nPresent the comparison as a Markdown table. Cite supporting excerpts "
+            "for each paper separately with [S#]. If a paper lacks evidence for a criterion, "
+            "mark only that cell as insufficient evidence and answer with the evidence available."
+        )
     state.draft_answer = llm.generate_text(
         f"{context}\n\n{question}{instructions}",
         system=prompts.SYNTHESIZER_SYSTEM_PROMPT,

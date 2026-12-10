@@ -12,3 +12,6 @@ rank-bm25==0.2.2
 google-genai==3.9.0
 pydantic==2.12.5
 python-dotenv==1.0.1
+
+# Upload and query UI
+streamlit==1.41.0

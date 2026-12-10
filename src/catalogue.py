@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import sqlite3
 import tempfile
+from threading import RLock
 from urllib.parse import urlsplit
 
 # Use the team's contracts when installed. Keep the offline module dependency-free.
@@ -32,12 +33,18 @@ except ModuleNotFoundError as exc:
             return asdict(self)
 
 try:
+    from src import config
     from src.config import ROOT, CATALOGUE_PATH
 except ModuleNotFoundError as exc:
     if exc.name != "src.config":
         raise
+    config = None
     ROOT = Path(__file__).resolve().parents[1]
     CATALOGUE_PATH = ROOT / os.getenv("CATALOGUE_PATH", "data/catalogue.json")
+
+
+_mock_lock = RLock()
+_mock_papers = {}
 
 
 def atomic_json(path, value):
@@ -65,13 +72,24 @@ def writer_lock():
         connection.close()
 
 
-def load():
+def _load_disk():
     if not CATALOGUE_PATH.exists():
         return []
-    rows = json.loads(CATALOGUE_PATH.read_text(encoding="utf-8-sig"))
+    content = CATALOGUE_PATH.read_text(encoding="utf-8-sig").strip()
+    rows = json.loads(content or "[]")
     if not isinstance(rows, list):
         raise ValueError("Catalogue must be a JSON array")
     return [PaperRecord(**row) for row in rows]
+
+
+def load():
+    records = _load_disk()
+    if config is not None and config.MOCK:
+        with _mock_lock:
+            papers = {paper.paper_id: paper for paper in records}
+            papers.update(_mock_papers)
+            return list(papers.values())
+    return records
 
 
 def get(paper_id):
@@ -97,8 +115,14 @@ def check_record(paper):
 
 
 def save_records(records):
+    if config is not None and config.MOCK:
+        with _mock_lock:
+            for paper in records:
+                check_record(paper)
+            _mock_papers.update({paper.paper_id: paper for paper in records})
+        return
     with writer_lock():
-        current = {p.paper_id: p for p in load()}
+        current = {p.paper_id: p for p in _load_disk()}
         for paper in records:
             check_record(paper)
             old = current.get(paper.paper_id)

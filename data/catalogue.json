@@ -1,0 +1,32 @@
+[
+  {
+    "paper_id": "paper1",
+    "title": "Reconstructing Context Evaluating Advanced Chunking Strategies for Retrieval-Augmented Generation",
+    "authors": "Carlo Merola and Jaspinder Singh",
+    "year": 2025,
+    "file_path": "data/raw_pdfs/paper1_ContextualRetrieval_ReconstructingContext_arXiv_2504.19754.pdf",
+    "source_url": "",
+    "license": "",
+    "summary": ""
+  },
+  {
+    "paper_id": "paper2",
+    "title": "RAG-Anything: All-in-One RAG Framework",
+    "authors": "Zirui Guo; Xubin Ren; Lingrui Xu; Jiahao Zhang; Chao Huang",
+    "year": 2025,
+    "file_path": "data/raw_pdfs/paper2_RAG-Anything_arXiv_2510.12323.pdf",
+    "source_url": "",
+    "license": "",
+    "summary": ""
+  },
+  {
+    "paper_id": "paper3",
+    "title": "POQD: Performance-Oriented Query Decomposer for Multi-vector retrieval",
+    "authors": "Yaoyang Liu, Junlin Li, Yinjun Wu, Zhen Chen",
+    "year": 0,
+    "file_path": "data/raw_pdfs/paper3_POQD_QueryDecomposer_PMLR_ICML2025_liu25ag.pdf",
+    "source_url": "",
+    "license": "",
+    "summary": ""
+  }
+]
