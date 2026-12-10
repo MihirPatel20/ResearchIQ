@@ -1,11 +1,13 @@
-"""Shared data contracts for ingestion, retrieval, agents, and the UI."""
+"""Frozen ResearchIQ v2.1 contracts shared by ingestion, agents, UI, and eval."""
 
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
+
 SCHEMA_VERSION = "2.1"
 Modality = Literal["text", "table", "image"]
+Route = Literal["factual", "compare", "visual"]
 
 
 class PaperRecord(BaseModel):
@@ -39,7 +41,7 @@ class SubQuery(BaseModel):
 
 
 class AgentPlan(BaseModel):
-    route: Literal["factual", "compare", "visual"]
+    route: Route
     target_papers: list[str] = Field(default_factory=list)
     use_vision: bool = False
     sub_queries: list[SubQuery] = Field(default_factory=list)

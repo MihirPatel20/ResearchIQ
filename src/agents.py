@@ -10,15 +10,28 @@ Stages 3–4 (Ganesh):
 """
 
 import asyncio
-import html
+import os
 import re
+from concurrent.futures import ThreadPoolExecutor
+from html import escape
 from itertools import zip_longest
+from pathlib import Path
 from time import perf_counter
-from typing import Dict, List, Optional
+from typing import List, Optional
 
-from src import catalogue, config, llm, prompts
-from src.retriever import get_retriever
-from src.schema import AgentPlan, AgentState, Citation, DocumentChunk, ResearchIQResponse
+from dotenv import load_dotenv
+
+from src import prompts
+from src.mock import get_mock_retriever
+from src.schema import AgentPlan, AgentState, Citation, DocumentChunk, ResearchIQResponse, Route
+
+
+ROOT = Path(__file__).resolve().parents[1]
+CITE_RE = re.compile(r"\[(S[0-9]+)\]", re.IGNORECASE)
+
+
+def _mock_enabled() -> bool:
+    return os.getenv("RESEARCHIQ_MOCK") == "1"
 
 
 def _is_injection(query: str) -> bool:
@@ -29,7 +42,7 @@ def _is_injection(query: str) -> bool:
 def _guard_and_route(
     state: AgentState,
     paper_ids: Optional[List[str]] = None,
-    route: Optional[str] = None,
+    route: Optional[Route] = None,
 ) -> AgentState:
     """Stage 1: Screen the query for prompt injection and produce a validated ``AgentPlan``.
 
@@ -41,14 +54,20 @@ def _guard_and_route(
         state.is_safe = False
         return state
 
-    papers = catalogue.load()
-    valid_ids = {p.paper_id for p in papers}
-    cat_text = "\n".join(f"{p.paper_id}: {p.title}" for p in papers) or "(none)"
+    if _mock_enabled():
+        retriever = get_mock_retriever()
+        valid_ids = {p.paper_id for p in retriever.search("", top_k=retriever.count())}
+        plan = AgentPlan(route="factual")
+    else:
+        from src import catalogue, llm
 
-    plan: AgentPlan = llm.generate_json(
-        prompts.ROUTER_PROMPT.format(catalogue=html.escape(cat_text), query=html.escape(state.query)),
-        AgentPlan,
-    )
+        papers = catalogue.load()
+        valid_ids = {p.paper_id for p in papers}
+        cat_text = "\n".join(f"{p.paper_id}: {p.title}" for p in papers) or "(none)"
+        plan = llm.generate_json(
+            prompts.ROUTER_PROMPT.format(catalogue=escape(cat_text), query=escape(state.query)),
+            AgentPlan,
+        )
 
     # Filter out any paper IDs the router invented that are not in the catalogue.
     plan.target_papers = [pid for pid in plan.target_papers if pid in valid_ids]
@@ -58,7 +77,7 @@ def _guard_and_route(
     if paper_ids is not None:
         plan.target_papers = [pid for pid in paper_ids if pid in valid_ids]
     if route is not None:
-        plan.route = route  # type: ignore[assignment]
+        plan.route = route
     if plan.route == "visual":
         plan.use_vision = True
 
@@ -75,7 +94,12 @@ async def _retrieve_and_merge(state: AgentState) -> AgentState:
     Merges per-paper results round-robin, appends image chunks, deduplicates by
     ``chunk_id``, and caps ``state.sources`` at 12 items (``S1 = sources[0]``).
     """
-    r = get_retriever()
+    if _mock_enabled():
+        r = get_mock_retriever()
+    else:
+        from src.retriever import get_retriever
+
+        r = get_retriever()
     plan = state.plan or AgentPlan(route="factual")
     targets = plan.target_papers
     sub_map = {sq.paper_id: sq.query for sq in plan.sub_queries}
@@ -146,67 +170,115 @@ async def _retrieve_and_merge(state: AgentState) -> AgentState:
     return state
 
 
-def _synthesize(state: AgentState) -> None:
+def _figure_path(image_path: str) -> Optional[Path]:
+    if not image_path or Path(image_path).is_absolute():
+        return None
+    try:
+        path = (ROOT / image_path).resolve()
+        if path.is_relative_to(ROOT) and path.suffix.lower() == ".png" and path.is_file():
+            return path
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return None
+
+
+def _synthesize(state: AgentState) -> AgentState:
+    """Send ranked text and up to three unique figure PNGs in one gateway call."""
     if not state.sources:
         state.draft_answer = prompts.ABSTAIN
-        return
-    attached = []
+        return state
+
+    if _mock_enabled():
+        state.draft_answer = "\n".join(
+            f"{chunk.text} [S{i}]" for i, chunk in enumerate(state.sources, start=1)
+        )
+        return state
+
+    from src import llm
+
+    attachments: dict[str, Path] = {}
     for chunk in state.sources:
-        path = chunk.image_path
-        if path and path not in attached and config.to_abs(path).is_file():
-            attached.append(path)
-        if len(attached) == 3:
+        path = _figure_path(chunk.image_path)
+        if path is not None and path not in attachments.values():
+            attachments[chunk.image_path] = path
+        if len(attachments) == 3:
             break
-    context = prompts.format_context_block(state.sources, attached)
-    prompt = f"{context}\n\n<question>{html.escape(state.query)}</question>"
+
+    context = prompts.format_context_block(state.sources, list(attachments))
+    question = f"<question>{escape(state.query)}</question>"
+    instructions = ""
     if state.plan and state.plan.route == "compare":
-        prompt += "\nPresent the comparison as a Markdown table, one row per criterion."
+        instructions = "\nPresent the comparison as a Markdown table, one row per criterion."
     state.draft_answer = llm.generate_text(
-        prompt, system=prompts.SYNTHESIZER_SYSTEM_PROMPT,
-        images=[str(config.to_abs(path)) for path in attached],
+        f"{context}\n\n{question}{instructions}",
+        system=prompts.SYNTHESIZER_SYSTEM_PROMPT,
+        images=[str(path) for path in attachments.values()],
+        temperature=0.0,
     )
+    return state
 
 
-def verify_citations(state: AgentState) -> None:
-    by_id = {f"S{i}": chunk for i, chunk in enumerate(state.sources, start=1)}
-    found: dict[str, Citation] = {}
-    state.dropped_citations.clear()
+def verify_citations(state: AgentState) -> AgentState:
+    """Resolve source IDs against retrieval and derive the visual proof list."""
+    sources = {f"S{i}": chunk for i, chunk in enumerate(state.sources, start=1)}
+    citations: dict[str, Citation] = {}
+    dropped: list[str] = []
 
-    def render(match: re.Match) -> str:
-        source_id = match[1]
-        chunk = by_id.get(source_id)
+    def replace(match: re.Match[str]) -> str:
+        source_id = match.group(1).upper()
+        chunk = sources.get(source_id)
         if chunk is None:
-            state.dropped_citations.append(source_id)
+            dropped.append(source_id)
             return ""
-        if source_id not in found:
-            found[source_id] = Citation(
-                source_id=source_id, chunk_id=chunk.chunk_id, paper_id=chunk.paper_id,
-                paper_title=chunk.paper_title, page=chunk.page,
-                figure_label=chunk.figure_label, image_path=chunk.image_path,
+        if source_id not in citations:
+            citations[source_id] = Citation(
+                source_id=source_id,
+                chunk_id=chunk.chunk_id,
+                paper_id=chunk.paper_id,
+                paper_title=chunk.paper_title,
+                page=chunk.page,
+                figure_label=chunk.figure_label,
+                image_path=chunk.image_path,
             )
-        return found[source_id].render()
+        return citations[source_id].render()
 
-    answer = re.sub(r"\[(S\d+)\]", render, state.draft_answer).strip()
-    state.verified_answer = answer if found else prompts.ABSTAIN
-    state.citations = list(found.values())
+    answer = CITE_RE.sub(replace, state.draft_answer).strip()
+    if not citations or answer.casefold().startswith(prompts.ABSTAIN.casefold()):
+        answer = prompts.ABSTAIN
+        citations.clear()
+    state.verified_answer = answer
+    state.citations = list(citations.values())
+    state.dropped_citations = dropped
     state.image_paths = list(dict.fromkeys(
-        citation.image_path for citation in state.citations
-        if citation.image_path and config.to_abs(citation.image_path).is_file()
+        citation.image_path for citation in state.citations if _figure_path(citation.image_path)
     ))
+    return state
 
 
-async def ask_researchiq_async(query: str, paper_ids: list[str] | None = None,
-                              route: str | None = None) -> ResearchIQResponse:
+async def ask_researchiq_async(
+    query: str, paper_ids: Optional[list[str]] = None, route: Optional[Route] = None,
+) -> ResearchIQResponse:
+    """Run the four shared stages and return the frozen UI/eval response type."""
     start = perf_counter()
+    load_dotenv(ROOT / ".env")
     state = AgentState(query=query)
-    await asyncio.to_thread(_guard_and_route, state, paper_ids, route)
-    if state.is_safe:
-        await _retrieve_and_merge(state)
-        await asyncio.to_thread(_synthesize, state)
-        verify_citations(state)
+    if not query.strip():
+        state.verified_answer = prompts.ABSTAIN
     else:
-        state.verified_answer = prompts.REFUSAL
-    route_used = state.plan.route if state.plan else "blocked"
+        try:
+            await asyncio.to_thread(_guard_and_route, state, paper_ids, route)
+            if state.is_safe:
+                await _retrieve_and_merge(state)
+                await asyncio.to_thread(_synthesize, state)
+                verify_citations(state)
+            else:
+                state.verified_answer = prompts.REFUSAL
+        except ImportError:
+            state.verified_answer = "ResearchIQ’s live dependencies are unavailable."
+        except Exception:
+            state.verified_answer = "ResearchIQ could not complete this request. Please try again."
+
+    route_used = (state.plan.route if state.plan else "factual") if state.is_safe else "blocked"
     return ResearchIQResponse(
         answer=state.verified_answer, citations=state.citations, image_paths=state.image_paths,
         sources=state.sources, route_used=route_used, latency_ms=(perf_counter() - start) * 1000,
@@ -214,6 +286,16 @@ async def ask_researchiq_async(query: str, paper_ids: list[str] | None = None,
     )
 
 
-def ask_researchiq(query: str, paper_ids: list[str] | None = None,
-                   route: str | None = None) -> ResearchIQResponse:
-    return asyncio.run(ask_researchiq_async(query, paper_ids=paper_ids, route=route))
+def ask_researchiq(
+    query: str, paper_ids: Optional[list[str]] = None, route: Optional[Route] = None,
+) -> ResearchIQResponse:
+    """Synchronous entry point for Streamlit and eval, including active event loops."""
+    def run() -> ResearchIQResponse:
+        return asyncio.run(ask_researchiq_async(query, paper_ids, route))
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return run()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        return executor.submit(run).result()
