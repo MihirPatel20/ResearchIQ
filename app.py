@@ -190,14 +190,30 @@ with st.sidebar:
     st.markdown('<div class="hero-title" style="font-size:1.6rem">ResearchIQ</div>', unsafe_allow_html=True)
     st.caption("Multimodal research assistant")
     st.metric("Indexed papers", len(papers()))
-    st.metric("Indexed chunks", retriever().count())
+    try:
+        indexed_chunks = retriever().count()
+    except ImportError as exc:
+        if "cygrpc" not in str(exc) or "Application Control" not in str(exc):
+            raise
+        st.error(
+            "Windows Application Control blocked ChromaDB’s gRPC extension. "
+            "Ask your system administrator to approve the extension for live indexing."
+        )
+        st.caption("To test PDF upload and extraction, stop this app and restart in mock mode.")
+        st.code(
+            '$env:RESEARCHIQ_MOCK = "1"\n'
+            '.\\.venv\\Scripts\\python.exe -m streamlit run app.py',
+            language="powershell",
+        )
+        st.stop()
+    st.metric("Indexed chunks", indexed_chunks)
     debug = st.toggle("Debug: show agent state", value=False)
     if st.session_state.get("messages"):
         if st.button("Clear conversation", use_container_width=True):
             st.session_state["messages"] = []
             st.rerun()
     if config.MOCK:
-        st.caption("Mock mode: showing fixture data.")
+        st.caption("Mock mode uses in-memory retrieval and simulated Gemini responses.")
 
 st.markdown(
     '<div class="hero"><div class="hero-title">ResearchIQ</div>'

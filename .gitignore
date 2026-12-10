@@ -12,3 +12,7 @@ data/images/*
 .idea/
 .DS_Store
 Thumbs.db
+raw_pdfs/
+pdfs/
+.generatecontextrc.json
+prompt-context.txt

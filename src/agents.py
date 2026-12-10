@@ -10,13 +10,15 @@ Stages 3–4 (Ganesh):
 """
 
 import asyncio
+import html
 import re
 from itertools import zip_longest
+from time import perf_counter
 from typing import Dict, List, Optional
 
-from src import catalogue, llm, prompts
+from src import catalogue, config, llm, prompts
 from src.retriever import get_retriever
-from src.schema import AgentPlan, AgentState, DocumentChunk
+from src.schema import AgentPlan, AgentState, Citation, DocumentChunk, ResearchIQResponse
 
 
 def _is_injection(query: str) -> bool:
@@ -44,7 +46,7 @@ def _guard_and_route(
     cat_text = "\n".join(f"{p.paper_id}: {p.title}" for p in papers) or "(none)"
 
     plan: AgentPlan = llm.generate_json(
-        prompts.ROUTER_PROMPT.format(catalogue=cat_text, query=state.query),
+        prompts.ROUTER_PROMPT.format(catalogue=html.escape(cat_text), query=html.escape(state.query)),
         AgentPlan,
     )
 
@@ -144,4 +146,74 @@ async def _retrieve_and_merge(state: AgentState) -> AgentState:
     return state
 
 
-# --- GANESH: Stages 3, 4 & ask_researchiq / ask_researchiq_async go below ---
+def _synthesize(state: AgentState) -> None:
+    if not state.sources:
+        state.draft_answer = prompts.ABSTAIN
+        return
+    attached = []
+    for chunk in state.sources:
+        path = chunk.image_path
+        if path and path not in attached and config.to_abs(path).is_file():
+            attached.append(path)
+        if len(attached) == 3:
+            break
+    context = prompts.format_context_block(state.sources, attached)
+    prompt = f"{context}\n\n<question>{html.escape(state.query)}</question>"
+    if state.plan and state.plan.route == "compare":
+        prompt += "\nPresent the comparison as a Markdown table, one row per criterion."
+    state.draft_answer = llm.generate_text(
+        prompt, system=prompts.SYNTHESIZER_SYSTEM_PROMPT,
+        images=[str(config.to_abs(path)) for path in attached],
+    )
+
+
+def verify_citations(state: AgentState) -> None:
+    by_id = {f"S{i}": chunk for i, chunk in enumerate(state.sources, start=1)}
+    found: dict[str, Citation] = {}
+    state.dropped_citations.clear()
+
+    def render(match: re.Match) -> str:
+        source_id = match[1]
+        chunk = by_id.get(source_id)
+        if chunk is None:
+            state.dropped_citations.append(source_id)
+            return ""
+        if source_id not in found:
+            found[source_id] = Citation(
+                source_id=source_id, chunk_id=chunk.chunk_id, paper_id=chunk.paper_id,
+                paper_title=chunk.paper_title, page=chunk.page,
+                figure_label=chunk.figure_label, image_path=chunk.image_path,
+            )
+        return found[source_id].render()
+
+    answer = re.sub(r"\[(S\d+)\]", render, state.draft_answer).strip()
+    state.verified_answer = answer if found else prompts.ABSTAIN
+    state.citations = list(found.values())
+    state.image_paths = list(dict.fromkeys(
+        citation.image_path for citation in state.citations
+        if citation.image_path and config.to_abs(citation.image_path).is_file()
+    ))
+
+
+async def ask_researchiq_async(query: str, paper_ids: list[str] | None = None,
+                              route: str | None = None) -> ResearchIQResponse:
+    start = perf_counter()
+    state = AgentState(query=query)
+    await asyncio.to_thread(_guard_and_route, state, paper_ids, route)
+    if state.is_safe:
+        await _retrieve_and_merge(state)
+        await asyncio.to_thread(_synthesize, state)
+        verify_citations(state)
+    else:
+        state.verified_answer = prompts.REFUSAL
+    route_used = state.plan.route if state.plan else "blocked"
+    return ResearchIQResponse(
+        answer=state.verified_answer, citations=state.citations, image_paths=state.image_paths,
+        sources=state.sources, route_used=route_used, latency_ms=(perf_counter() - start) * 1000,
+        plan=state.plan, dropped_citations=state.dropped_citations,
+    )
+
+
+def ask_researchiq(query: str, paper_ids: list[str] | None = None,
+                   route: str | None = None) -> ResearchIQResponse:
+    return asyncio.run(ask_researchiq_async(query, paper_ids=paper_ids, route=route))
