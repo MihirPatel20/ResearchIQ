@@ -13,9 +13,9 @@ import streamlit as st
 
 from src import catalogue, config
 from src.agents import ask_researchiq
-from src.ingest import ingest_document
+from src.ingest import index_document, paper_record_from_file
 from src.retriever import get_retriever
-from src.schema import PaperRecord, ResearchIQResponse
+from src.schema import ResearchIQResponse
 
 st.set_page_config(page_title="ResearchIQ", page_icon="🔬", layout="wide")
 
@@ -190,14 +190,30 @@ with st.sidebar:
     st.markdown('<div class="hero-title" style="font-size:1.6rem">ResearchIQ</div>', unsafe_allow_html=True)
     st.caption("Multimodal research assistant")
     st.metric("Indexed papers", len(papers()))
-    st.metric("Indexed chunks", retriever().count())
+    try:
+        indexed_chunks = retriever().count()
+    except ImportError as exc:
+        if "cygrpc" not in str(exc) or "Application Control" not in str(exc):
+            raise
+        st.error(
+            "Windows Application Control blocked ChromaDB’s gRPC extension. "
+            "Ask your system administrator to approve the extension for live indexing."
+        )
+        st.caption("To test PDF upload and extraction, stop this app and restart in mock mode.")
+        st.code(
+            '$env:RESEARCHIQ_MOCK = "1"\n'
+            '.\\.venv\\Scripts\\python.exe -m streamlit run app.py',
+            language="powershell",
+        )
+        st.stop()
+    st.metric("Indexed chunks", indexed_chunks)
     debug = st.toggle("Debug: show agent state", value=False)
     if st.session_state.get("messages"):
         if st.button("Clear conversation", use_container_width=True):
             st.session_state["messages"] = []
             st.rerun()
     if config.MOCK:
-        st.caption("Mock mode: showing fixture data.")
+        st.caption("Mock mode uses in-memory retrieval and simulated Gemini responses.")
 
 st.markdown(
     '<div class="hero"><div class="hero-title">ResearchIQ</div>'
@@ -216,22 +232,20 @@ with tab_lib:
         for col, p in zip(cols, plist[row_start:row_start + 3]):
             with col:
                 lic = f'<span class="lic">{esc(p["license"])}</span>' if p.get("license") else ""
+                details = " | ".join(str(value) for value in (p["authors"], p["year"]) if value)
                 st.markdown(
                     f'<div class="pcard"><div class="pid">{esc(p["paper_id"])}</div>'
                     f'<div class="ptitle">{esc(p["title"])}</div>'
-                    f'<div class="pmeta">{esc(p["authors"])} · {esc(p["year"])}</div>'
+                    f'<div class="pmeta">{esc(details)}</div>'
                     f'<div class="psum">{esc(p["summary"])}</div>{lic}</div>', unsafe_allow_html=True)
         st.write("")
     with st.expander("Add a paper", expanded=False):
         with st.form("upload_form", clear_on_submit=True):
-            up = st.file_uploader("Document", type=ALLOWED_TYPES)
-            title = st.text_input("Title")
-            authors = st.text_input("Authors")
-            year = st.number_input("Year", min_value=0, max_value=2100, value=2025, step=1)
+            up = st.file_uploader("Choose a PDF or document", type=ALLOWED_TYPES)
             submitted = st.form_submit_button("Add and index")
         if submitted:
-            if up is None or not title.strip():
-                st.error("Choose a file and enter a title.")
+            if up is None:
+                st.error("Choose a file to upload.")
             elif up.size > MAX_UPLOAD_MB * 1024 * 1024:
                 st.error(f"File is larger than {MAX_UPLOAD_MB} MB.")
             else:
@@ -241,11 +255,8 @@ with tab_lib:
                         pid = catalogue.next_paper_id()
                         dest = RAW_DIR / f"{pid}_{safe_filename(up.name)}"
                         dest.write_bytes(up.getvalue())
-                        record = PaperRecord(paper_id=pid, title=title.strip(), authors=authors.strip(),
-                                             year=int(year), file_path=config.to_rel(dest))
-                        chunks = ingest_document(record)
-                        retriever().add_chunks(chunks)
-                        catalogue.add_paper(record)
+                        record = paper_record_from_file(pid, dest)
+                        index_document(record)
                         papers.clear()
                     st.success(f"Added {pid}. You can ask about it now.")
                     st.rerun()

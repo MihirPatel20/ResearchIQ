@@ -4,7 +4,7 @@ ResearchIQ is a research assistant for asking questions about academic papers, c
 
 ## Team setup
 
-Install Git and Python 3.12 before starting. Use the same Python version across the team.
+Install Git and Python 3.11 before starting. The pinned ChromaDB dependency has a prebuilt `chroma-hnswlib` wheel for 64-bit CPython 3.11 on Windows.
 
 ### 1. Clone the repository
 
@@ -20,18 +20,35 @@ Run the commands for your operating system from the repository root. Each comman
 **Windows (PowerShell)**
 
 ```powershell
-py -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --only-binary=chroma-hnswlib -r requirements.txt
 .\.venv\Scripts\python.exe -m pip check
 ```
 
 **macOS or Linux**
 
 ```sh
-python3.12 -m venv .venv
+python3.11 -m venv .venv
 ./.venv/bin/python -m pip install -r requirements.txt
 ./.venv/bin/python -m pip check
 ```
+
+### 3. Configure Gemini
+
+Copy `.env.example` to `.env` and set `GEMINI_API_KEY` in the local copy. In PowerShell, use `Copy-Item .env.example .env`. On macOS or Linux, use `cp .env.example .env`. Keep an existing `.env` if you already configured it.
+
+### 4. Index papers and start ResearchIQ
+
+Use live mode for persistent ChromaDB indexing and Gemini answers. On PowerShell, run these commands from the repository root:
+
+```powershell
+$env:RESEARCHIQ_MOCK = "0"
+# Run once to register and index any PDFs already in raw_pdfs.
+./.venv/Scripts/python.exe -m src.ingest (Get-ChildItem ./data/raw_pdfs -Filter *.pdf -File).FullName
+./.venv/Scripts/python.exe -m streamlit run app.py
+```
+
+Open **Add a paper** in the **Paper Library** for new uploads. Re-index one catalogue entry with `python -m src.ingest --paper paper1`, or rebuild all catalogue entries with `python -m src.ingest`. Restart Streamlit after indexing in a separate process so the app loads the updated index.
 
 ## Repository structure
 
