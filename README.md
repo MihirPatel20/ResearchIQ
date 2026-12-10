@@ -1,1 +1,3 @@
 # ResearchIQ
+
+I am Ganesh
