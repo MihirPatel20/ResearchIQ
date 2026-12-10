@@ -1,0 +1,20 @@
+{
+  "topic": "Advanced Retrieval-Augmented Generation",
+  "papers": [
+    {
+      "source_site": "Replace with source site",
+      "has_visuals": true,
+      "original_research": true,
+      "record": {
+        "paper_id": "paper1",
+        "title": "Replace with verified paper title",
+        "authors": "Replace with authors",
+        "year": 2026,
+        "file_path": "data/raw_pdfs/paper1.pdf",
+        "source_url": "",
+        "license": "",
+        "summary": "Describe the method and why it fits the topic."
+      }
+    }
+  ]
+}
