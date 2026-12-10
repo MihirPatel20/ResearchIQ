@@ -1,0 +1,24 @@
+[
+  {
+    "chunk_id": "paper1_p3_text1",
+    "paper_id": "paper1",
+    "paper_title": "Attention Is All You Need",
+    "authors": "Vaswani et al.",
+    "year": 2017,
+    "page": 3,
+    "section": "Encoder and Decoder Stacks",
+    "modality": "text",
+    "text": "The encoder layer contains multi-head self-attention and a position-wise feed-forward network."
+  },
+  {
+    "chunk_id": "paper2_p2_text1",
+    "paper_id": "paper2",
+    "paper_title": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding",
+    "authors": "Devlin et al.",
+    "year": 2019,
+    "page": 2,
+    "section": "BERT",
+    "modality": "text",
+    "text": "BERT uses a multilayer bidirectional Transformer encoder."
+  }
+]
