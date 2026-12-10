@@ -146,6 +146,23 @@ class HybridRetriever:
         with self._lock:
             return len(self._chunks)
 
+    def opening_text(self, paper_id: str) -> DocumentChunk | None:
+        """Find an abstract or early prose chunk for questions about a paper's purpose."""
+        with self._lock:
+            opening = [
+                chunk for chunk in self._chunks.values()
+                if chunk.paper_id == paper_id and chunk.modality == "text" and chunk.page <= 2
+            ]
+        return min(
+            opening,
+            key=lambda chunk: (
+                not re.search(r"\babstract\b", f"{chunk.section} {chunk.text[:400]}", re.IGNORECASE),
+                chunk.page,
+                chunk.chunk_id,
+            ),
+            default=None,
+        )
+
     def search(self, query: str, paper_id: str | None = None, top_k: int = 5,
                modality: str | None = None) -> list[DocumentChunk]:
         if top_k <= 0:
