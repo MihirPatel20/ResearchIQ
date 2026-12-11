@@ -9,9 +9,11 @@ import html
 import logging
 import re
 from pathlib import Path
+from tempfile import mkdtemp
 
 import streamlit as st
 
+from eval.ui import render_evaluation
 from src import catalogue, config
 from src.agents import ask_researchiq
 from src.ingest import index_document, paper_record_from_file
@@ -22,7 +24,8 @@ st.set_page_config(page_title="ResearchIQ", page_icon="🔬", layout="wide")
 
 ALLOWED_TYPES = ["pdf", "docx", "md", "txt", "png", "jpg"]
 MAX_UPLOAD_MB = 50
-RAW_DIR = config.ROOT / "data" / "raw_pdfs"
+LIVE_RAW_DIR = config.ROOT / "data" / "raw_pdfs"
+RAW_DIR = LIVE_RAW_DIR / "mock" if config.MOCK else LIVE_RAW_DIR
 DEFAULT_CRITERIA = "Architecture, Benchmark Datasets, Accuracy, Latency"
 GENERIC_ERROR = "Something went wrong. Please try again."
 logger = logging.getLogger(__name__)
@@ -111,6 +114,36 @@ def safe_filename(name: str) -> str:
 def paper_label(pid: str) -> str:
     by_id = {p["paper_id"]: p["title"] for p in papers()}
     return f"{pid}: {by_id.get(pid, pid)[:70]}"
+
+
+def delete_uploaded_pdf(paper_id: str) -> None:
+    record = catalogue.get(paper_id)
+    path = config.to_abs(record.file_path).resolve()
+    if path.parent != RAW_DIR.resolve() or path.suffix.lower() != ".pdf":
+        raise ValueError("Only PDFs uploaded in the current mode can be deleted here.")
+    if any(paper.paper_id != paper_id and config.to_abs(paper.file_path).resolve() == path
+           for paper in catalogue.load()):
+        raise ValueError("Another library entry uses this PDF.")
+
+    # Move the file aside until its index and catalogue entries are removed.
+    folder = Path(mkdtemp(dir=RAW_DIR))
+    backup = folder / path.name
+    try:
+        if path.exists():
+            path.replace(backup)
+        try:
+            retriever().delete_paper(paper_id)
+            catalogue.remove_paper(paper_id)
+        except Exception:
+            if backup.exists():
+                backup.replace(path)
+            raise
+        backup.unlink(missing_ok=True)
+    finally:
+        # Keep a recovery copy if Windows prevents restoring or deleting it.
+        if not backup.exists():
+            folder.rmdir()
+    papers.clear()
 
 
 def ask(query: str, ids=None, route=None) -> dict | None:
@@ -232,12 +265,16 @@ st.markdown(
     '<span class="chip">Verified citations</span><span class="chip">Injection guard</span></div></div>',
     unsafe_allow_html=True)
 
-tab_lib, tab_qa, tab_cmp = st.tabs(["Paper Library", "Cited Q&A", "Comparison Matrix"])
+tab_lib, tab_qa, tab_cmp, tab_eval = st.tabs(
+    ["Paper Library", "Cited Q&A", "Comparison Matrix", "Evaluation"]
+)
 
 # ---- tab 1: library ----
 with tab_lib:
     if added_paper := st.session_state.pop("added_paper", None):
         st.success(f"Added {added_paper}. You can ask about it now.")
+    if deleted_paper := st.session_state.pop("deleted_paper", None):
+        st.success(f"Deleted {deleted_paper}.")
     plist = papers()
     for row_start in range(0, len(plist), 3):
         cols = st.columns(3, gap="medium")
@@ -278,6 +315,33 @@ with tab_lib:
                 except Exception as exc:
                     st.error(upload_error_message(exc, stage))
 
+    removable = [
+        paper["paper_id"] for paper in plist
+        if config.to_abs(paper["file_path"]).resolve().parent == RAW_DIR.resolve()
+        and Path(paper["file_path"]).suffix.lower() == ".pdf"
+    ]
+    if removable:
+        with st.expander("Delete an uploaded PDF"):
+            with st.form("delete_pdf_form", clear_on_submit=True):
+                delete_id = st.selectbox("Uploaded PDF", removable, format_func=paper_label)
+                confirmed = st.checkbox("Permanently delete this PDF and remove it from search")
+                delete_submitted = st.form_submit_button("Delete PDF")
+            if delete_submitted:
+                if not confirmed:
+                    st.error("Confirm deletion before continuing.")
+                else:
+                    try:
+                        delete_uploaded_pdf(delete_id)
+                    except (KeyError, ValueError, OSError) as exc:
+                        st.error(f"Could not delete this PDF: {exc}")
+                    except Exception:
+                        logger.exception("Could not remove %s from the library", delete_id)
+                        st.error("Could not remove this PDF from the library. Try again.")
+                    else:
+                        st.session_state.pop("cmp_result", None)
+                        st.session_state["deleted_paper"] = delete_id
+                        st.rerun()
+
 # ---- tab 2: cited Q&A ----
 with tab_qa:
     st.session_state.setdefault("messages", [])
@@ -317,3 +381,6 @@ with tab_cmp:
     # Older sessions stored the response without comparison details.
     if result and "data" in result:
         render_comparison(result, debug)
+
+with tab_eval:
+    render_evaluation(retriever)
