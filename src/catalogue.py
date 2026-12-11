@@ -137,6 +137,19 @@ def add_paper(record):
     save_records([record])
 
 
+def remove_paper(paper_id):
+    """Remove one catalogue entry without changing the other records."""
+    if config is not None and config.MOCK:
+        with _mock_lock:
+            _mock_papers.pop(paper_id, None)
+        return
+    with writer_lock():
+        records = _load_disk()
+        remaining = [paper.model_dump() for paper in records if paper.paper_id != paper_id]
+        if len(remaining) != len(records):
+            atomic_json(CATALOGUE_PATH, remaining)
+
+
 def curate(manifest):
     """Validate the complete proposed collection before importing any records."""
     data = json.loads(manifest.read_text(encoding="utf-8-sig"))

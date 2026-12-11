@@ -69,6 +69,16 @@ def build_report(run):
     for cat, metrics in summary["by_category"].items():
         value = metrics["recall"]["mean"]
         lines.append(f"| {cat} | {metrics['responses_scored']} | {value if value is not None else 'n/a'} |")
+    lines += ["", "## Questions and answers"]
+    for row in rows:
+        item = row["item"]
+        error = row.get("pipeline_error")
+        answer = row.get("response", {}).get("answer")
+        if error:
+            answer = f"No answer returned ({error})."
+        lines += ["", f"### {item['id'].upper()} - {item['category']}", "",
+                  item["question"], "", "**Expected answer**", "", item["expected_answer"], "",
+                  "**Platform answer**", "", answer or "No response recorded."]
     lines += ["", "## Failure audit", ""]
     findings = [f"- {r['item']['id']} — {f['owner']}: {f['issue']}" for r in rows for f in r["triage"]]
     lines.extend(findings or ["No automatic flags on scored responses."])

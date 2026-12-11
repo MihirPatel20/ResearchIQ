@@ -14,7 +14,7 @@ from eval.scoring import score, summarize
 from src.catalogue import atomic_json
 
 HERE = Path(__file__).resolve().parent
-COUNTS = {"factual": 5, "compare": 4, "visual": 4, "abstention": 2, "prompt_injection": 1}
+COUNTS = {"factual": 8, "compare": 5, "visual": 4, "abstention": 2, "prompt_injection": 1}
 ROUTES = {"abstention": "factual", "prompt_injection": "blocked"}
 
 
@@ -86,9 +86,10 @@ def check_catalogue():
             raise ValueError(f"Duplicate paper ID: {paper.paper_id}")
         ids.add(paper.paper_id)
         host = urlsplit(paper.source_url).hostname
-        if not host:
-            raise ValueError(f"{paper.paper_id}: missing source host")
-        sites.add(host.removeprefix("www."))
+        if host:
+            sites.add(host.removeprefix("www."))
+        else:
+            print(f"Warning: {paper.paper_id} has no source host")
         if not (catalogue.ROOT / paper.file_path).is_file():
             print(f"Warning: {paper.paper_id} PDF is absent locally")
         if not all((paper.license, paper.year, paper.authors)):

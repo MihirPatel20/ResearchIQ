@@ -28,5 +28,25 @@
     "source_url": "",
     "license": "",
     "summary": ""
+  },
+  {
+    "paper_id": "paper4",
+    "title": "Towards Practical GraphRAG: Efficient Knowledge Graph Construction and Hybrid Retrieval at Scale",
+    "authors": "Congmin Min; Sahil Bansal; Joyce Pan; Abbas Keshavarzi; Rhea Mathew; Amar Viswanathan Kannan",
+    "year": 2025,
+    "file_path": "data/raw_pdfs/paper4_Practical_GraphRAG_arXiv_2507.03226.pdf",
+    "source_url": "",
+    "license": "",
+    "summary": ""
+  },
+  {
+    "paper_id": "paper7",
+    "title": "Hypothetical Documents or Knowledge Leakage? Rethinking LLM-based Query Expansion",
+    "authors": "Yejun Yoon; Jaeyoon Jung; Seunghyun Yoon; Kunwoo Park",
+    "year": 2025,
+    "file_path": "data/raw_pdfs/paper7_QueryExpansion_KnowledgeLeakage_arXiv_2504.14175.pdf",
+    "source_url": "",
+    "license": "",
+    "summary": ""
   }
 ]

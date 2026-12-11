@@ -20,7 +20,8 @@ class MergedFeatures(unittest.TestCase):
             self.assertFalse(out.exists())
             subprocess.run(cmd + ["--only", "q01"], check=True, capture_output=True)
             run = read(out)
-            self.assertEqual(run["summary"]["pending"], 15)
+            self.assertEqual(len(run["rows"]), 20)
+            self.assertEqual(run["summary"]["pending"], 19)
             run["rows"][0]["manual_score"] = 4
             out.write_text(json.dumps(run))
             subprocess.run(cmd + ["--only", "q02"], check=True, capture_output=True)
@@ -28,7 +29,9 @@ class MergedFeatures(unittest.TestCase):
             run = read(out)
             self.assertEqual(run["rows"][0]["manual_score"], 4)
             self.assertEqual(run["summary"]["responses_scored"], 2)
-            self.assertTrue(out.with_name("run_summary.md").is_file())
+            report = out.with_name("run_summary.md").read_text(encoding="utf-8")
+            self.assertEqual(report.count("**Platform answer**"), 20)
+            self.assertIn(run["rows"][0]["response"]["answer"], report)
 
     def test_cached_judge_and_triage(self):
         item = read(HERE / "demo_set.json")[0]
